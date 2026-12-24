@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Web UTAU</title>
+    
+<style>
+* {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+}
+
+body {
+    margin: 0;
+    background: #15171c;
+    color: #eee;
+    font-family: Arial, sans-serif;
+    overflow: hidden;
+}
+
+#topbar {
+    height: 58px;
+    background: #22252c;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid #3a3e47;
+}
+
+button, input {
+    font: inherit;
+}
+
+button {
+    background: #343943;
+    color: white;
+    border: 1px solid #4b505c;
+    border-radius: 6px;
+    padding: 7px 12px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: #444954;
+}
+
+input[type="number"] {
+    width: 70px;
+    background: #191b20;
+    color: white;
+    border: 1px solid #4b505c;
+    border-radius: 5px;
+    padding: 6px;
+}
+
+#workspace {
+    display: flex;
+    height: calc(100vh - 58px);
+}
+
+#piano {
+    width: 70px;
+    flex-shrink: 0;
+    background: #20232a;
+    overflow: hidden;
+    border-right: 1px solid #444;
+}
+
+.key {
+    height: 24px;
+    border-bottom: 1px solid #393d46;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    user-select: none;
+}
+
+.key.black {
+    background: #111318;
+}
+
+.key.white {
+    background: #292d35;
+}
+
+#scrollArea {
+    flex: 1;
+    overflow: auto;
+    position: relative;
+}
+
+#roll {
+    position: relative;
+    width: 5000px;
+    height: 2880px;
+    background:
+        repeating-linear-gradient(
+            to right,
+            transparent 0px,
+            transparent 59px,
+            rgba(255,255,255,0.06) 60px
+        ),
+        repeating-linear-gradient(
+            to right,
+            transparent 0px,
+            transparent 239px,
+            rgba(255,255,255,0.12) 240px
+        ),
+        repeating-linear-gradient(
+            to bottom,
+            #242730 0px,
+            #242730 23px,
+            #30343d 24px
+        );
+}
+
+.note {
+    position: absolute;
+    height: 22px;
+    min-width: 12px;
+    background: #6c7cff;
+    border: 1px solid #aab2ff;
+    border-radius: 4px;
+    color: white;
+    font-size: 11px;
+    padding: 3px 5px;
+    overflow: hidden;
+    white-space: nowrap;
+    user-select: none;
+    touch-action: none;
+}
+
+.note.selected {
+    background: #ff7199;
+    border-color: white;
+}
+
+#help {
+    position: fixed;
+    bottom: 10px;
+    left: 80px;
+    background: rgba(0,0,0,0.65);
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #ccc;
+    pointer-events: none;
+}
+
+label {
+    font-size: 13px;
+    color: #ccc;
+}
+
+#status {
+    margin-left: auto;
+    font-size: 12px;
+    color: #aaa;
+}
+</style>
+</head>
+
+<body>
+
+<div id="topbar">
+
+    <button id="newBtn">New Project</button>
+    <button id="saveBtn">Save UST</button>
+    <button id="saveWavBtn">Save WAV</button>
+
+    <label>
+        BPM
+        <input id="bpm" type="number" min="30" max="300" value="120">
+    </label>
+
+    <button id="playBtn">▶ Play</button>
+    <button id="stopBtn">■ Stop</button>
+
+    <span id="status">Click to add notes</span>
+
+</div>
+
+<div id="workspace">
+
+    <div id="piano"></div>
+
+    <div id="scrollArea">
+        <div id="roll"></div>
+    </div>
+
+</div>
+
+<div id="help">
+    Click: add note · Drag: move · Right-click/Double-click: delete · Delete key: remove
+</div>
+
+<script>
+
+/* =========================================================
+   Web UTAU
+   Basic units:
+   1 beat = 480 ticks
+   4 beats = 1920 ticks
+   ========================================================= */
+
+const TICKS_PER_BEAT = 480;
+const PIXELS_PER_BEAT = 120;
+const ROW_HEIGHT = 24;
+
+const MIN_NOTE = 36;   // C2
+const MAX_NOTE = 95;   // B6
+
+let notes = [];
+let selectedNote = null;
+
+let audioContext = null;
+let playing = false;
+let timers = [];
+
+
+/* =========================================================
+   Note names
+   ========================================================= */
+
+const noteNames = [
+    "C", "C#", "D", "D#", "E", "F",
+    "F#", "G", "G#", "A", "A#", "B"
+];
+
+function noteName(midi) {
+    const octave = Math.floor(midi / 12) - 1;
+    return noteNames[midi % 12] + octave;
+}
+
+
+/* =========================================================
+   Build piano keys
+   ========================================================= */
+
+const piano = document.getElementById("piano");
+
+for (let midi = MAX_NOTE; midi >= MIN_NOTE; midi--) {
+
+    const key = document.createElement("div");
+
+    const name = noteName(midi);
+    const black = name.includes("#");
+
+    key.className = "key " + (black ? "black" : "white");
+    key.textContent = name;
+
+    piano.appendChild(key);
+}
+
+
+/* =========================================================
+   Roll click
+   ========================================================= */
+
+const roll = document.getElementById("roll");
+
+roll.addEventListener("pointerdown", function(e) {
+
+    if (e.target !== roll) return;
+
+    const rect = roll.getBoundingClientRect();
+
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    const tick = Math.max(
+        0,
+        Math.round((x / PIXELS_PER_BEAT * TICKS_PER_BEAT) / 120) * 120
+    );
+
+    const row = Math.floor(y / ROW_HEIGHT);
+
+    const midi = MAX_NOTE - row;
+
+    if (midi < MIN_NOTE || midi > MAX_NOTE) return;
+
+    createNote(tick, midi, 480, "a");
+});
+
+
+/* =========================================================
+   Create note
+   ========================================================= */
+
+function createNote(start, pitch, length, lyric) {
+
+    const note = {
+        start: start,
+        pitch: pitch,
+        length: length,
+        lyric: lyric || "a"
+    };
+
+    notes.push(note);
+
+    render();
+
+    selectNote(note);
+}
+
+
+/* =========================================================
+   Redraw
+   ========================================================= */
+
+function render() {
+
+    document.querySelectorAll(".note").forEach(el => el.remove());
+
+    notes.forEach(note => {
+
+        const el = document.createElement("div");
+
+        el.className = "note";
+
+        if (note === selectedNote) {
+            el.classList.add("selected");
+        }
+
+        el.textContent = note.lyric;
+
+        el.style.left =
+            (note.start / TICKS_PER_BEAT * PIXELS_PER_BEAT) + "px";
+
+        el.style.top =
+            ((MAX_NOTE - note.pitch) * ROW_HEIGHT) + "px";
+
+        el.style.width =
+            Math.max(
+                12,
+                note.length / TICKS_PER_BEAT * PIXELS_PER_BEAT
+            ) + "px";
+
+        el.dataset.noteId = notes.indexOf(note);
+
+        /* Click */
+
+        el.addEventListener("pointerdown", function(e) {
+
+            e.stopPropagation();
+
+            selectNote(note);
+
+            startDrag(e, note);
+
+        });
+
+        /* Double-click = edit lyric */
+
+        el.addEventListener("dblclick", function(e) {
+
+            e.stopPropagation();
+
+            const lyric = prompt(
+                "Enter lyric",
+                note.lyric
+            );
+
+            if (lyric !== null && lyric.trim() !== "") {
+                note.lyric = lyric.trim();
+                render();
+                selectNote(note);
+            }
+        });
+
+        /* Right-click delete */
+
+        el.addEventListener("contextmenu", function(e) {
+
+            e.preventDefault();
+
+            deleteNote(note);
+
+        });
+
+        roll.appendChild(el);
+
+    });
+}
+
+
+/* =========================================================
+   Select
+   ========================================================= */
+
+function selectNote(note) {
+
+    selectedNote = note;
+
+    render();
+
+    if (note) {
+
+        document.getElementById("status").textContent =
+            `${noteName(note.pitch)} / ${note.length} ticks / ${note.lyric}`;
+
+    } else {
+
+        document.getElementById("status").textContent =
+            "Click to add notes";
+
+    }
+}
+
+
+/* =========================================================
+   Drag
+   ========================================================= */
+
+function startDrag(e, note) {
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+
+    const originalStart = note.start;
+    const originalPitch = note.pitch;
+
+    function move(ev) {
+
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+
+        const tickMove =
+            Math.round(
+                (dx / PIXELS_PER_BEAT * TICKS_PER_BEAT) / 120
+            ) * 120;
+
+        const pitchMove =
+            Math.round(-dy / ROW_HEIGHT);
+
+        note.start = Math.max(
+            0,
+            originalStart + tickMove
+        );
+
+        note.pitch = Math.max(
+            MIN_NOTE,
+            Math.min(MAX_NOTE, originalPitch + pitchMove)
+        );
+
+        render();
+        selectNote(note);
+    }
+
+    function up() {
+
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+
+    }
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+}
+
+
+/* =========================================================
+   Delete
+   ========================================================= */
+
+function deleteNote(note) {
+
+    notes = notes.filter(n => n !== note);
+
+    if (selectedNote === note) {
+        selectedNote = null;
+    }
+
+    render();
+}
+
+
+/* =========================================================
+   Delete key
+   ========================================================= */
+
+document.addEventListener("keydown", function(e) {
+
+    if (
+        e.key === "Delete" ||
+        e.key === "Backspace"
+    ) {
+
+        if (selectedNote) {
+            deleteNote(selectedNote);
+        }
+
+    }
+
+});
+
+
+/* =========================================================
+   BPM
+   ========================================================= */
+
+const bpmInput = document.getElementById("bpm");
+
+
+/* =========================================================
+   Simple preview
+   ========================================================= */
+
+function midiToFrequency(midi) {
+
+    return 440 * Math.pow(
+        2,
+        (midi - 69) / 12
+    );
+
+}
+
+
+function playTone(midi, duration, delay) {
+
+    if (!audioContext) {
+
+        audioContext =
+            new (window.AudioContext ||
+                 window.webkitAudioContext)();
+
+    }
+
+    const oscillator =
+        audioContext.createOscillator();
+
+    const gain =
+        audioContext.createGain();
+
+    oscillator.type = "sine";
+
+    oscillator.frequency.value =
+        midiToFrequency(midi);
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+
+    const startTime =
+        audioContext.currentTime + delay;
+
+    oscillator.start(startTime);
+
+    gain.gain.setValueAtTime(
+        0.0001,
+        startTime
+    );
+
+    gain.gain.exponentialRampToValueAtTime(
+        0.15,
+        startTime + 0.01
+    );
+
+    gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        startTime + duration
+    );
+
+    oscillator.stop(
+        startTime + duration + 0.03
+    );
+
+    timers.push(oscillator);
+}
+
+
+async function playProject() {
+
+    stopProject();
+
+    if (notes.length === 0) return;
+
+    if (!audioContext) {
+        audioContext =
+            new (window.AudioContext ||
+                 window.webkitAudioContext)();
+    }
+
+    if (audioContext.state === "suspended") {
+        await audioContext.resume();
+    }
+
+    playing = true;
+
+    const bpm =
+        Number(bpmInput.value) || 120;
+
+    const secondsPerBeat =
+        60 / bpm;
+
+    const sorted =
+        [...notes].sort(
+            (a,b) => a.start - b.start
+        );
+
+    sorted.forEach(note => {
+
+        const delay =
+            note.start / TICKS_PER_BEAT *
+            secondsPerBeat;
+
+        const duration =
+            note.length / TICKS_PER_BEAT *
+            secondsPerBeat;
+
+        playTone(
+            note.pitch,
+            Math.max(0.05, duration * 0.9),
+            delay
+        );
+
+    });
+
+    const last =
+        Math.max(
+            ...sorted.map(
+                n => n.start + n.length
+            )
+        );
+
+    setTimeout(
+        () => {
+            playing = false;
+        },
+        last / TICKS_PER_BEAT *
+        secondsPerBeat *
+        1000
+    );
+}
+
+
+function stopProject() {
+
+    timers.forEach(
+        osc => {
+            try {
+                osc.stop();
+            } catch(e) {}
+        }
+    );
+
+    timers = [];
+    playing = false;
+}
+
+
+document.getElementById("playBtn")
+    .addEventListener("click", playProject);
+
+document.getElementById("stopBtn")
+    .addEventListener("click", stopProject);
+
+
+/* =========================================================
+   WAV export (offline rendering)
+   ========================================================= */
+
+async function exportWAV() {
+
+    if (notes.length === 0) {
+        alert("Please create at least one note.");
+        return;
+    }
+
+    const bpm = Number(bpmInput.value) || 120;
+    const secondsPerBeat = 60 / bpm;
+    const sampleRate = 44100;
+
+    const sorted = [...notes].sort((a, b) => a.start - b.start);
+    const totalTicks = Math.max(...sorted.map(n => n.start + n.length));
+    const totalDuration = totalTicks / TICKS_PER_BEAT * secondsPerBeat;
+    const totalSamples = Math.ceil(totalDuration * sampleRate);
+
+    // Use OfflineAudioContext for fast rendering
+    const offlineCtx = new OfflineAudioContext(1, totalSamples, sampleRate);
+
+    sorted.forEach(note => {
+        const delay = note.start / TICKS_PER_BEAT * secondsPerBeat;
+        const duration = Math.max(0.05, note.length / TICKS_PER_BEAT * secondsPerBeat * 0.9);
+
+        const osc = offlineCtx.createOscillator();
+        const gain = offlineCtx.createGain();
+
+        osc.type = "sine";
+        osc.frequency.value = midiToFrequency(note.pitch);
+
+        osc.connect(gain);
+        gain.connect(offlineCtx.destination);
+
+        const startTime = delay;
+        osc.start(startTime);
+
+        gain.gain.setValueAtTime(0.0001, startTime);
+        gain.gain.exponentialRampToValueAtTime(0.15, startTime + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+        osc.stop(startTime + duration + 0.03);
+    });
+
+    const renderedBuffer = await offlineCtx.startRendering();
+
+    // Convert AudioBuffer to WAV
+    const channelData = renderedBuffer.getChannelData(0);
+    const wavBuffer = encodeWAV(channelData, sampleRate);
+
+    const blob = new Blob([wavBuffer], { type: "audio/wav" });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "WebUTAU_Output.wav";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+
+    URL.revokeObjectURL(url);
+
+    document.getElementById("status").textContent = "WAV saved!";
+}
+
+function encodeWAV(samples, sampleRate) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+
+    // RIFF header
+    writeString(view, 0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeString(view, 8, "WAVE");
+
+    // fmt chunk
+    writeString(view, 12, "fmt ");
+    view.setUint32(16, 16, true);            // chunk size
+    view.setUint16(20, 1, true);             // PCM
+    view.setUint16(22, 1, true);             // mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true); // byte rate
+    view.setUint16(32, 2, true);             // block align
+    view.setUint16(34, 16, true);            // bits per sample
+
+    // data chunk
+    writeString(view, 36, "data");
+    view.setUint32(40, samples.length * 2, true);
+
+    // samples (float -> int16)
+    let offset = 44;
+    for (let i = 0; i < samples.length; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+
+    return buffer;
+}
+
+function writeString(view, offset, string) {
+    for (let i = 0; i < string.length; i++) {
+        view.setUint8(offset + i, string.charCodeAt(i));
+    }
+}
+
+document.getElementById("saveWavBtn")
+    .addEventListener("click", exportWAV);
+
+
+/* =========================================================
+   UST generation
+   ========================================================= */
+
+function makeUST() {
+
+    const bpm =
+        Number(bpmInput.value) || 120;
+
+    const sorted =
+        [...notes].sort(
+            (a,b) => a.start - b.start
+        );
+
+    let ust = "";
+
+    ust += "[#SETTING]\n";
+    ust += "Tempo=" + bpm.toFixed(2) + "\n";
+    ust += "ProjectName=WebUTAU\n";
+    ust += "OutFile=output.wav\n";
+    ust += "VoiceDir=\n";
+    ust += "Mode2=True\n";
+    ust += "\n";
+
+    let currentTick = 0;
+
+    sorted.forEach((note, index) => {
+
+        /* Rest gap between notes */
+
+        if (note.start > currentTick) {
+
+            const restLength =
+                note.start - currentTick;
+
+            ust +=
+                "[#" +
+                String(index * 2).padStart(4, "0") +
+                "]\n";
+
+            ust +=
+                "Length=" +
+                restLength +
+                "\n";
+
+            ust +=
+                "Lyric=R\n";
+
+            ust +=
+                "NoteNum=60\n";
+
+            ust += "\n";
+
+        }
+
+        const id =
+            String(index * 2 + 1)
+                .padStart(4, "0");
+
+        ust += "[#" + id + "]\n";
+
+        ust +=
+            "Length=" +
+            note.length +
+            "\n";
+
+        ust +=
+            "Lyric=" +
+            note.lyric +
+            "\n";
+
+        ust +=
+            "NoteNum=" +
+            note.pitch +
+            "\n";
+
+        ust += "\n";
+
+        currentTick =
+            note.start + note.length;
+
+    });
+
+
+    ust += "[#TRACKEND]\n";
+
+    return ust;
+}
+
+
+/* =========================================================
+   UST download
+   ========================================================= */
+
+function saveUST() {
+
+    if (notes.length === 0) {
+
+        alert("Please create at least one note.");
+
+        return;
+    }
+
+    const ust =
+        makeUST();
+
+    const blob =
+        new Blob(
+            [ust],
+            {
+                type:
+                    "text/plain;charset=utf-8"
+            }
+        );
+
+    const url =
+        URL.createObjectURL(blob);
+
+    const a =
+        document.createElement("a");
+
+    a.href = url;
+
+    a.download =
+        "WebUTAU_Project.ust";
+
+    document.body.appendChild(a);
+
+    a.click();
+
+    a.remove();
+
+    URL.revokeObjectURL(url);
+
+    document.getElementById("status")
+        .textContent =
+        "UST saved!";
+}
+
+
+document.getElementById("saveBtn")
+    .addEventListener("click", saveUST);
+
+
+/* =========================================================
+   New project
+   ========================================================= */
+
+document.getElementById("newBtn")
+    .addEventListener("click", function() {
+
+        if (notes.length > 0) {
+
+            const ok =
+                confirm(
+                    "Delete the current project?"
+                );
+
+            if (!ok) return;
+        }
+
+        notes = [];
+        selectedNote = null;
+
+        render();
+
+        document.getElementById("status")
+            .textContent =
+            "New project";
+
+    });
+
+
+/* =========================================================
+   Start
+   ========================================================= */
+
+render();
+
+</script>
+
+</body>
+</html>
