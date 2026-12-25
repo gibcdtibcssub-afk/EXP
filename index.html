@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>MIDI Editor — Formant Synth</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #1a1a1f;
+    color: #e8e8ea;
+    font-family: system-ui, -apple-system, sans-serif;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    padding: 10px 16px;
+    background: #23232a;
+    border-bottom: 1px solid #333;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-shrink: 0;
+  }
+  header h1 { font-size: 15px; font-weight: 600; color: #9d9da8; }
+  header .hint { font-size: 12px; color: #6a6a78; }
+  .workspace {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+  #keys {
+    width: 64px;
+    flex-shrink: 0;
+    position: relative;
+    overflow-y: auto;
+    background: #23232a;
+    border-right: 1px solid #333;
+    scrollbar-width: none;
+  }
+  #keys::-webkit-scrollbar { display: none; }
+  .key {
+    height: 16px;
+    border-bottom: 1px solid #2e2e38;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 6px;
+    font-size: 9px;
+    color: #555;
+    position: relative;
+  }
+  .key.black { background: #1c1c22; color: #444; }
+  .key.white { background: #2a2a33; }
+
+  #rollWrap {
+    flex: 1;
+    overflow: auto;
+    position: relative;
+    background: #1a1a1f;
+  }
+  #roll { position: relative; }
+  .row {
+    height: 16px;
+    border-bottom: 1px solid #25252d;
+    position: relative;
+  }
+  .row.black { background: #17171c; }
+  .row.white { background: #1e1e24; }
+  .row::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(to right,
+      rgba(255,255,255,0.06) 1px, transparent 1px);
+    background-size: 64px 100%;
+    pointer-events: none;
+  }
+  .note {
+    position: absolute;
+    height: 15px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, #4a8fe7, #3574c4);
+    border: 1px solid #6aa8f0;
+    cursor: grab;
+    user-select: none;
+    font-size: 10px;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    padding: 0 4px;
+    overflow: hidden;
+    white-space: nowrap;
+    z-index: 2;
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.3) inset;
+  }
+  .note.selected {
+    background: linear-gradient(180deg, #f0a030, #d07f18);
+    border-color: #ffc870;
+    z-index: 5;
+  }
+  .note .txt {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: clip;
+    pointer-events: none;
+    font-weight: 600;
+    letter-spacing: 1px;
+  }
+  .note .syl {
+    font-size: 8px;
+    opacity: 0.75;
+    margin-left: 2px;
+    pointer-events: none;
+  }
+  .note.editing { z-index: 20; cursor: text; }
+  .note.editing .txt { display: none; }
+  .note input {
+    width: 100%;
+    height: 100%;
+    background: rgba(0,0,0,0.35);
+    border: 1px solid #ffc870;
+    border-radius: 2px;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    padding: 0 3px;
+    outline: none;
+    font-family: inherit;
+  }
+  .note .handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: ew-resize;
+    z-index: 6;
+  }
+  .note .handle.left { left: 0; }
+  .note .handle.right { right: 0; }
+  .note .handle:hover { background: rgba(255,255,255,0.25); }
+  #playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: #ff4d6d;
+    z-index: 10;
+    pointer-events: none;
+    display: none;
+  }
+  .toolbar {
+    padding: 8px 16px;
+    background: #23232a;
+    border-top: 1px solid #333;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-shrink: 0;
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  button {
+    background: #353540;
+    border: 1px solid #444;
+    color: #e8e8ea;
+    padding: 5px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  button:hover { background: #44444f; }
+  button.danger { background: #5a2830; border-color: #7a3a44; }
+  button.danger:hover { background: #7a3a44; }
+  .vowel-info { color: #6a6a78; font-size: 11px; }
+
+  /* Sliders */
+  .slider-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: #2a2a33;
+    border-radius: 4px;
+    border: 1px solid #3a3a45;
+  }
+  .slider-group label {
+    font-size: 11px;
+    color: #9d9da8;
+    min-width: 60px;
+  }
+  .slider-group input[type=range] {
+    width: 100px;
+    accent-color: #4a8fe7;
+  }
+  .slider-group .val {
+    font-size: 11px;
+    color: #e8e8ea;
+    min-width: 34px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .file-io {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .file-io button { padding: 5px 10px; font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MIDI Editor — Formant Synth</h1>
+  <span class="hint">Клик — нота · тянуть — переместить · края — растянуть · 2× клик — текст (ромадзи, слоги через пробел)</span>
+</header>
+
+<div class="workspace">
+  <div id="keys"></div>
+  <div id="rollWrap">
+    <div id="roll">
+      <div id="playhead"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toolbar">
+  <button id="playBtn">▶ Play</button>
+  <button id="stopBtn">■ Stop</button>
+  <span style="color:#555">|</span>
+  <button id="delBtn" class="danger">Удалить</button>
+
+  <div class="slider-group">
+    <label>Голос</label>
+    <input type="range" id="voiceShift" min="-6" max="6" step="0.5" value="0">
+    <span class="val" id="voiceShiftVal">0</span>
+  </div>
+
+  <div class="slider-group">
+    <label>Шум</label>
+    <input type="range" id="noiseAmount" min="0" max="1" step="0.05" value="0">
+    <span class="val" id="noiseAmountVal">0</span>
+  </div>
+
+  <span style="color:#555">|</span>
+  <div class="file-io">
+    <button id="saveMidiBtn">💾 MIDI</button>
+    <button id="loadMidiBtn">📂 MIDI</button>
+    <button id="saveUstBtn">💾 UST</button>
+    <button id="loadUstBtn">📂 UST</button>
+    <button id="saveWavBtn">💾 WAV</button>
+  </div>
+
+  <input type="file" id="fileInput" style="display:none">
+  <span class="vowel-info" id="vowelInfo">Нота: —</span>
+</div>
+
+<script>
+/* ============================================================
+   Константы
+   ============================================================ */
+const PITCH_MIN = 48;
+const PITCH_MAX = 84;
+const ROW_H = 16;
+const BEAT_PX = 64;
+const TOTAL_BEATS = 32;
+const TOTAL_W = TOTAL_BEATS * BEAT_PX;
+const BPM = 120;
+
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const isBlack = p => [1,3,6,8,10].includes(p % 12);
+
+/* ============================================================
+   Гласные (форманты) + шум
+   ============================================================ */
+const VOWELS = {
+  a: { f: [800, 1200, 2500], g: [1.0, 0.6, 0.3] },
+  e: { f: [500, 1800, 2500], g: [1.0, 0.5, 0.25] },
+  i: { f: [300, 2300, 3000], g: [1.0, 0.4, 0.2] },
+  o: { f: [500, 900, 2400],  g: [1.0, 0.6, 0.25] },
+  u: { f: [350, 800, 2400],  g: [1.0, 0.5, 0.2] }
+};
+
+/* ============================================================
+   Состояние
+   ============================================================ */
+let notes = [];          // {id, pitch, start, len, text}
+let nextId = 1;
+let selectedId = null;
+let drag = null;
+let playing = false;
+let playStartTime = 0;
+let playRaf = null;
+
+let voiceShift = 0;      // полутоновый сдвиг формантов (-6..+6)
+let noiseAmount = 0;     // 0..1
+
+/* ============================================================
+   Web Audio
+   ============================================================ */
+let audioCtx = null;
+let masterGain = null;
+
+function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.25;
+    masterGain.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function midiToFreq(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+/* ============================================================
+   Разбор текста на слоги
+   ============================================================ */
+function splitSyllables(text) {
+  const t = (text || '').trim().toLowerCase();
+  if (!t) return [];
+  // Если есть пробелы — каждый токен = слог
+  if (t.includes(' ')) {
+    return t.split(/\s+/).filter(Boolean);
+  }
+  // Иначе разбиваем по гласным: слог = согласные + гласная (+ возможные согласные до следующей гласной)
+  const parts = [];
+  let cur = '';
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    cur += ch;
+    if ('aeiou'.includes(ch)) {
+      // Смотрим, есть ли дальше согласные до следующей гласной
+      let j = i + 1;
+      while (j < t.length && !'aeiou'.includes(t[j])) j++;
+      if (j < t.length) {
+        // Есть ещё гласная — добавляем согласные к текущему слогу только если их <= 1
+        const cons = t.slice(i + 1, j);
+        if (cons.length > 1) {
+          parts.push(cur + cons[0]);
+          cur = cons.slice(1);
+          i = j - 1;
+        } else {
+          parts.push(cur);
+          cur = '';
+        }
+      } else {
+        parts.push(cur);
+        cur = '';
+      }
+    }
+  }
+  if (cur) parts.push(cur);
+  return parts.length ? parts : [t];
+}
+
+/* ============================================================
+   Формантный синтез
+   ============================================================ */
+function playFormantNote(pitch, text, startTime, duration, ctx, dest) {
+  const f0 = midiToFreq(pitch);
+  const syllables = splitSyllables(text);
+  if (syllables.length === 0) syllables.push('a');
+
+  const sylDur = duration / syllables.length;
+
+  syllables.forEach((syl, idx) => {
+    const t0 = startTime + idx * sylDur;
+    const t1 = t0 + sylDur;
+    const vowel = extractVowel(syl);
+    const formants = VOWELS[vowel] || VOWELS.a;
+
+    // Сдвиг формантов
+    const shiftMul = Math.pow(2, voiceShift / 12);
+
+    // ---- Осциллятор (голос) ----
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = f0;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t0);
+    env.gain.linearRampToValueAtTime(1, t0 + 0.015);
+    env.gain.setValueAtTime(1, Math.max(t0 + 0.02, t1 - 0.04));
+    env.gain.linearRampToValueAtTime(0, t1);
+
+    formants.f.forEach((freq, i) => {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = freq * shiftMul;
+      bp.Q.value = 8 + i * 2;
+      const g = ctx.createGain();
+      g.gain.value = formants.g[i];
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(env);
+    });
+
+    // тело голоса
+    const body = ctx.createBiquadFilter();
+    body.type = 'lowpass';
+    body.frequency.value = 400 * shiftMul;
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.value = 0.15;
+    osc.connect(body);
+    body.connect(bodyGain);
+    bodyGain.connect(env);
+
+    // ---- Шум (для шёпота / согласных) ----
+    if (noiseAmount > 0 || !'aeiou'.includes(syl[0])) {
+      const noiseSrc = ctx.createBufferSource();
+      const nDur = Math.min(0.06, sylDur);
+      const bufSize = Math.max(1, Math.floor(ctx.sampleRate * Math.max(nDur, 0.01)));
+      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+      noiseSrc.buffer = buf;
+
+      const nf = ctx.createBiquadFilter();
+      nf.type = 'bandpass';
+      const consFreq = consonantFreq(syl[0]);
+      nf.frequency.value = consFreq * shiftMul;
+      nf.Q.value = 2;
+
+      const ng = ctx.createGain();
+      // шумовой компонент
+      const baseNoise = noiseAmount;
+      const consBoost = !'aeiou'.includes(syl[0]) ? 0.5 : 0;
+      ng.gain.setValueAtTime(baseNoise * 0.4 + consBoost, t0);
+      ng.gain.exponentialRampToValueAtTime(0.001, t0 + nDur);
+
+      noiseSrc.connect(nf);
+      nf.connect(ng);
+      ng.connect(env);
+      noiseSrc.start(t0);
+    }
+
+    // При сильном шуме приглушаем тональную часть
+    const tonalGain = 1 - noiseAmount * 0.85;
+    const tonalScale = ctx.createGain();
+    tonalScale.gain.value = tonalGain;
+    // Переподключаем env через tonalScale
+    env.disconnect();
+    env.connect(tonalScale);
+    tonalScale.connect(dest);
+
+    osc.start(t0);
+    osc.stop(t1 + 0.02);
+  });
+}
+
+function extractVowel(text) {
+  const t = (text || '').toLowerCase();
+  const m = t.match(/[aeiou]/g);
+  return m ? m[m.length - 1] : 'a';
+}
+function consonantFreq(c) {
+  const map = {
+    k: 2500, g: 2000, t: 3500, d: 3000, p: 1500, b: 1200,
+    s: 5000, z: 4500, f: 4000, v: 3500,
+    h: 1800, m: 500, n: 800, r: 1500, l: 1200, w: 800, y: 2000
+  };
+  return map[c] || 2000;
+}
+
+/* ============================================================
+   Сетка
+   ============================================================ */
+const keysEl = document.getElementById('keys');
+const rollEl = document.getElementById('roll');
+const rollWrap = document.getElementById('rollWrap');
+
+const pitches = [];
+for (let p = PITCH_MAX; p >= PITCH_MIN; p--) pitches.push(p);
+pitches.forEach(p => {
+  const k = document.createElement('div');
+  k.className = 'key ' + (isBlack(p) ? 'black' : 'white');
+  k.textContent = NOTE_NAMES[p % 12] + (Math.floor(p / 12) - 1);
+  keysEl.appendChild(k);
+
+  const r = document.createElement('div');
+  r.className = 'row ' + (isBlack(p) ? 'black' : 'white');
+  r.dataset.pitch = p;
+  r.style.width = TOTAL_W + 'px';
+  rollEl.appendChild(r);
+});
+rollEl.style.width = TOTAL_W + 'px';
+rollEl.style.height = (pitches.length * ROW_H) + 'px';
+
+const beatStyle = document.createElement('style');
+beatStyle.textContent = `.row::before { background-size: ${BEAT_PX}px 100% !important; }`;
+document.head.appendChild(beatStyle);
+
+rollWrap.addEventListener('scroll', () => { keysEl.scrollTop = rollWrap.scrollTop; });
+keysEl.addEventListener('scroll', () => { rollWrap.scrollTop = keysEl.scrollTop; });
+
+/* ============================================================
+   Утилиты
+   ============================================================ */
+function pitchToY(p) { return (PITCH_MAX - p) * ROW_H; }
+function yToPitch(y) { return PITCH_MAX - Math.floor(y / ROW_H); }
+function snap(x) { return Math.round(x / 16) * 16; }
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function getNoteById(id) { return notes.find(n => n.id === id); }
+
+/* ============================================================
+   Отрисовка
+   ============================================================ */
+const noteEls = new Map();
+
+function renderNote(note) {
+  let el = noteEls.get(note.id);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'note';
+    el.dataset.id = note.id;
+    el.innerHTML = `
+      <div class="handle left"></div>
+      <span class="txt"></span>
+      <div class="handle right"></div>
+    `;
+    rollEl.appendChild(el);
+    noteEls.set(note.id, el);
+    el.addEventListener('mousedown', onNoteMouseDown);
+    el.addEventListener('dblclick', onNoteDblClick);
+  }
+  el.style.left = note.start + 'px';
+  el.style.top = pitchToY(note.pitch) + 'px';
+  el.style.width = note.len + 'px';
+
+  const sylls = splitSyllables(note.text);
+  const txtEl = el.querySelector('.txt');
+  txtEl.textContent = sylls.length > 1
+    ? sylls.join('·')
+    : (note.text || '');
+
+  el.classList.toggle('selected', note.id === selectedId);
+}
+
+function removeNoteEl(id) {
+  const el = noteEls.get(id);
+  if (el) el.remove();
+  noteEls.delete(id);
+}
+
+function renderAll() {
+  const ids = new Set(notes.map(n => n.id));
+  for (const [id, el] of noteEls) {
+    if (!ids.has(id)) { el.remove(); noteEls.delete(id); }
+  }
+  notes.forEach(renderNote);
+  updateInfo();
+}
+
+function updateInfo() {
+  const info = document.getElementById('vowelInfo');
+  const note = selectedId != null ? getNoteById(selectedId) : null;
+  if (note) {
+    const sylls = splitSyllables(note.text);
+    info.textContent = `Нота: "${note.text || '—'}" · слогов: ${sylls.length || 1}`;
+  } else {
+    info.textContent = 'Нота: —';
+  }
+}
+
+/* ============================================================
+   Создание
+   ============================================================ */
+rollEl.addEventListener('mousedown', e => {
+  if (e.target.closest('.note')) return;
+  if (e.button !== 0) return;
+  if (e.target.tagName === 'INPUT') return;
+
+  const rect = rollEl.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const pitch = clamp(yToPitch(y), PITCH_MIN, PITCH_MAX);
+  const start = snap(x);
+  const len = 16 * 4;
+
+  const note = { id: nextId++, pitch, start, len, text: 'a' };
+  notes.push(note);
+  selectedId = note.id;
+  renderAll();
+  e.preventDefault();
+});
+
+/* ============================================================
+   Перетаскивание / ресайз
+   ============================================================ */
+function onNoteMouseDown(e) {
+  e.stopPropagation();
+  if (e.button !== 0) return;
+  if (e.target.tagName === 'INPUT') return;
+  const el = e.currentTarget;
+  const id = +el.dataset.id;
+  const note = getNoteById(id);
+  if (!note) return;
+
+  selectedId = id;
+  renderAll();
+
+  let mode = 'move';
+  if (e.target.classList.contains('handle')) {
+    mode = e.target.classList.contains('left') ? 'resize-l' : 'resize-r';
+  }
+
+  drag = {
+    note, mode,
+    startX: e.clientX, startY: e.clientY,
+    origStart: note.start, origLen: note.len, origPitch: note.pitch
+  };
+  document.addEventListener('mousemove', onDragMove);
+  document.addEventListener('mouseup', onDragEnd);
+  e.preventDefault();
+}
+
+function onDragMove(e) {
+  if (!drag) return;
+  const { note, mode, startX, startY, origStart, origLen, origPitch } = drag;
+  const dx = e.clientX - startX;
+  const dy = e.clientY - startY;
+
+  if (mode === 'move') {
+    note.start = clamp(snap(origStart + dx), 0, TOTAL_W - 16);
+    note.pitch = clamp(origPitch - Math.round(dy / ROW_H), PITCH_MIN, PITCH_MAX);
+  } else if (mode === 'resize-r') {
+    note.len = clamp(Math.max(16, snap(origLen + dx)), 16, TOTAL_W - note.start);
+  } else if (mode === 'resize-l') {
+    const newStart = clamp(snap(origStart + dx), 0, origStart + origLen - 16);
+    note.len = origLen + (origStart - newStart);
+    note.start = newStart;
+  }
+  renderNote(note);
+}
+
+function onDragEnd() {
+  drag = null;
+  document.removeEventListener('mousemove', onDragMove);
+  document.removeEventListener('mouseup', onDragEnd);
+}
+
+/* ============================================================
+   Текст
+   ============================================================ */
+function onNoteDblClick(e) {
+  e.stopPropagation();
+  const el = e.currentTarget;
+  const id = +el.dataset.id;
+  const note = getNoteById(id);
+  if (!note) return;
+  startEditing(note, el);
+}
+
+function startEditing(note, el) {
+  if (el.classList.contains('editing')) return;
+  el.classList.add('editing');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.value = note.text || '';
+  input.maxLength = 20;
+  input.placeholder = 'ka ta / a e i o u';
+  el.appendChild(input);
+  input.focus();
+  input.select();
+
+  const commit = () => {
+    note.text = input.value.trim().toLowerCase();
+    el.classList.remove('editing');
+    input.remove();
+    renderNote(note);
+    updateInfo();
+  };
+  input.addEventListener('blur', commit);
+  input.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') input.blur();
+    if (ev.key === 'Escape') { input.value = note.text || ''; input.blur(); }
+    ev.stopPropagation();
+  });
+}
+
+/* ============================================================
+   Удаление
+   ============================================================ */
+document.getElementById('delBtn').addEventListener('click', () => {
+  if (selectedId == null) return;
+  notes = notes.filter(n => n.id !== selectedId);
+  removeNoteEl(selectedId);
+  selectedId = null;
+  updateInfo();
+});
+
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId != null) {
+    if (document.activeElement.tagName === 'INPUT') return;
+    notes = notes.filter(n => n.id !== selectedId);
+    removeNoteEl(selectedId);
+    selectedId = null;
+    updateInfo();
+    e.preventDefault();
+  }
+});
+
+/* ============================================================
+   Ползунки
+   ============================================================ */
+const voiceShiftEl = document.getElementById('voiceShift');
+const voiceShiftVal = document.getElementById('voiceShiftVal');
+voiceShiftEl.addEventListener('input', () => {
+  voiceShift = parseFloat(voiceShiftEl.value);
+  voiceShiftVal.textContent = voiceShift.toFixed(1);
+});
+const noiseEl = document.getElementById('noiseAmount');
+const noiseVal = document.getElementById('noiseAmountVal');
+noiseEl.addEventListener('input', () => {
+  noiseAmount = parseFloat(noiseEl.value);
+  noiseVal.textContent = noiseAmount.toFixed(2);
+});
+
+/* ============================================================
+   Проигрывание
+   ============================================================ */
+const playhead = document.getElementById('playhead');
+const playBtn = document.getElementById('playBtn');
+const stopBtn = document.getElementById('stopBtn');
+
+function startPlay() {
+  if (playing) return;
+  ensureAudio();
+  playing = true;
+  const ctx = audioCtx;
+  const now = ctx.currentTime + 0.05;
+  playStartTime = performance.now();
+  playhead.style.display = 'block';
+  playhead.style.left = '0px';
+
+  const pxPerSec = BEAT_PX / (60 / BPM);
+  notes.forEach(note => {
+    const startSec = note.start / pxPerSec;
+    const durSec = Math.max(0.05, note.len / pxPerSec);
+    playFormantNote(note.pitch, note.text, now + startSec, durSec, ctx, masterGain);
+  });
+
+  playRaf = requestAnimationFrame(playTick);
+}
+
+function playTick(now) {
+  if (!playing) return;
+  const elapsed = now - playStartTime;
+  const pxPerMs = BEAT_PX / (60000 / BPM);
+  const x = elapsed * pxPerMs;
+  if (x > TOTAL_W) { stopPlay(); return; }
+  playhead.style.left = x + 'px';
+  playRaf = requestAnimationFrame(playTick);
+}
+
+function stopPlay() {
+  playing = false;
+  cancelAnimationFrame(playRaf);
+  playhead.style.display = 'none';
+  if (audioCtx && masterGain) {
+    const t = audioCtx.currentTime;
+    masterGain.gain.cancelScheduledValues(t);
+    masterGain.gain.setValueAtTime(masterGain.gain.value, t);
+    masterGain.gain.linearRampToValueAtTime(0, t + 0.05);
+    setTimeout(() => { if (masterGain) masterGain.gain.value = 0.25; }, 120);
+  }
+}
+playBtn.addEventListener('click', startPlay);
+stopBtn.addEventListener('click', stopPlay);
+
+/* ============================================================
+   Сохранение / загрузка: MIDI
+   ============================================================ */
+function writeVarLen(value) {
+  const bytes = [value & 0x7F];
+  value >>= 7;
+  while (value > 0) {
+    bytes.unshift((value & 0x7F) | 0x80);
+    value >>= 7;
+  }
+  return bytes;
+}
+
+function exportMidi() {
+  // 480 тиков на четверть
+  const ppq = 480;
+  const pxPerBeat = BEAT_PX;
+  const ticksPerPx = ppq / pxPerBeat;
+
+  const events = [];
+  notes.forEach(note => {
+    const startTick = Math.round(note.start * ticksPerPx);
+    const durTick = Math.round(note.len * ticksPerPx);
+    events.push({ tick: startTick, type: 0x90, data: [note.pitch, 100] });
+    events.push({ tick: startTick + durTick, type: 0x80, data: [note.pitch, 0] });
+  });
+  events.sort((a, b) => a.tick - b.tick);
+
+  const trackData = [];
+  let lastTick = 0;
+  // Tempo meta
+  trackData.push(0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20); // 120 BPM
+  events.forEach(ev => {
+    const delta = ev.tick - lastTick;
+    trackData.push(...writeVarLen(delta));
+    trackData.push(ev.type, ev.data[0], ev.data[1]);
+    lastTick = ev.tick;
+  });
+  // End of track
+  trackData.push(0x00, 0xFF, 0x2F, 0x00);
+
+  const header = [
+    0x4D, 0x54, 0x68, 0x64, // MThd
+    0x00, 0x00, 0x00, 0x06,
+    0x00, 0x00, // format 0
+    0x00, 0x01, // 1 track
+    (ppq >> 8) & 0xFF, ppq & 0xFF
+  ];
+  const trackLen = trackData.length;
+  const trackHeader = [
+    0x4D, 0x54, 0x72, 0x6B, // MTrk
+    (trackLen >> 24) & 0xFF, (trackLen >> 16) & 0xFF,
+    (trackLen >> 8) & 0xFF, trackLen & 0xFF
+  ];
+  const midiBytes = new Uint8Array([...header, ...trackHeader, ...trackData]);
+  downloadBlob(new Blob([midiBytes], { type: 'audio/midi' }), 'project.mid');
+}
+
+function parseMidi(buffer) {
+  const data = new Uint8Array(buffer);
+  let pos = 0;
+  const readStr = n => {
+    let s = '';
+    for (let i = 0; i < n; i++) s += String.fromCharCode(data[pos++]);
+    return s;
+  };
+  const read16 = () => { const v = (data[pos] << 8) | data[pos+1]; pos += 2; return v; };
+  const read32 = () => {
+    const v = (data[pos]<<24) | (data[pos+1]<<16) | (data[pos+2]<<8) | data[pos+3];
+    pos += 4; return v;
+  };
+  const readVarLen = () => {
+    let v = 0, b;
+    do { b = data[pos++]; v = (v << 7) | (b & 0x7F); } while (b & 0x80);
+    return v;
+  };
+
+  if (readStr(4) !== 'MThd') throw new Error('Not a MIDI file');
+  read32();
+  const format = read16();
+  const numTracks = read16();
+  const ppq = read16();
+  const ticksPerPx = ppq / BEAT_PX;
+
+  const parsedNotes = [];
+  const active = new Map(); // pitch -> {start, tick}
+
+  for (let t = 0; t < numTracks; t++) {
+    if (readStr(4) !== 'MTrk') throw new Error('Bad track');
+    const trackLen = read32();
+    const trackEnd = pos + trackLen;
+    let tick = 0;
+    let runningStatus = 0;
+
+    while (pos < trackEnd) {
+      const delta = readVarLen();
+      tick += delta;
+      let status = data[pos];
+      if (status & 0x80) { pos++; runningStatus = status; }
+      else { status = runningStatus; }
+
+      if (status === 0xFF) {
+        const type = data[pos++];
+        const len = readVarLen();
+        pos += len;
+      } else if ((status & 0xF0) === 0xC0 || (status & 0xF0) === 0xD0) {
+        pos += 1;
+      } else if ((status & 0xF0) === 0x80 || (status & 0xF0) === 0x90) {
+        const pitch = data[pos++];
+        const vel = data[pos++];
+        const isOn = (status & 0xF0) === 0x90 && vel > 0;
+        if (isOn) {
+          active.set(pitch, { tick, vel });
+        } else {
+          const st = active.get(pitch);
+          if (st) {
+            parsedNotes.push({
+              pitch,
+              start: st.tick / ticksPerPx,
+              len: (tick - st.tick) / ticksPerPx,
+              text: 'a'
+            });
+            active.delete(pitch);
+          }
+        }
+      } else if (status === 0xFF) {
+        pos += readVarLen();
+      } else {
+        // other channel messages: 2 data bytes
+        pos += 2;
+      }
+    }
+    pos = trackEnd;
+  }
+  return parsedNotes;
+}
+
+/* ============================================================
+   Сохранение / загрузка: UST
+   ============================================================ */
+function exportUst() {
+  const project = {
+    format: 'UST-like',
+    version: '1.0',
+    bpm: BPM,
+    voiceShift,
+    noiseAmount,
+    notes: notes.map(n => ({
+      pitch: n.pitch,
+      start: n.start,
+      len: n.len,
+      text: n.text
+    }))
+  };
+  const json = JSON.stringify(project, null, 2);
+  downloadBlob(new Blob([json], { type: 'application/json' }), 'project.ust');
+}
+
+function importUst(jsonText) {
+  try {
+    const data = JSON.parse(jsonText);
+    if (!data.notes) throw new Error('Invalid UST');
+    notes = data.notes.map((n, i) => ({
+      id: nextId++,
+      pitch: n.pitch,
+      start: n.start,
+      len: n.len,
+      text: n.text || 'a'
+    }));
+    if (typeof data.voiceShift === 'number') {
+      voiceShift = data.voiceShift;
+      voiceShiftEl.value = voiceShift;
+      voiceShiftVal.textContent = voiceShift.toFixed(1);
+    }
+    if (typeof data.noiseAmount === 'number') {
+      noiseAmount = data.noiseAmount;
+      noiseEl.value = noiseAmount;
+      noiseVal.textContent = noiseAmount.toFixed(2);
+    }
+    renderAll();
+  } catch (err) {
+    alert('Ошибка загрузки UST: ' + err.message);
+  }
+}
+
+/* ============================================================
+   WAV export (OfflineAudioContext)
+   ============================================================ */
+async function exportWav() {
+  if (notes.length === 0) { alert('Нет нот для экспорта'); return; }
+
+  const sampleRate = 44100;
+  // Полная длительность: последняя нота + запас
+  let maxEnd = 0;
+  const pxPerSec = BEAT_PX / (60 / BPM);
+  notes.forEach(n => {
+    const end = (n.start + n.len) / pxPerSec;
+    if (end > maxEnd) maxEnd = end;
+  });
+  const duration = maxEnd + 0.5;
+
+  const offline = new OfflineAudioContext(2, Math.ceil(sampleRate * duration), sampleRate);
+  const master = offline.createGain();
+  master.gain.value = 0.25;
+  master.connect(offline.destination);
+
+  const t0 = 0.05;
+  notes.forEach(note => {
+    const startSec = t0 + note.start / pxPerSec;
+    const durSec = Math.max(0.05, note.len / pxPerSec);
+    playFormantNote(note.pitch, note.text, startSec, durSec, offline, master);
+  });
+
+  const rendered = await offline.startRendering();
+  const wav = encodeWav(rendered);
+  downloadBlob(new Blob([wav], { type: 'audio/wav' }), 'project.wav');
+}
+
+function encodeWav(audioBuffer) {
+  const numCh = audioBuffer.numberOfChannels;
+  const len = audioBuffer.length;
+  const sampleRate = audioBuffer.sampleRate;
+  const bytesPerSample = 2;
+  const blockAlign = numCh * bytesPerSample;
+  const byteRate = sampleRate * blockAlign;
+  const dataSize = len * blockAlign;
+
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numCh, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const channels = [];
+  for (let ch = 0; ch < numCh; ch++) channels.push(audioBuffer.getChannelData(ch));
+
+  let offset = 44;
+  for (let i = 0; i < len; i++) {
+    for (let ch = 0; ch < numCh; ch++) {
+      let s = Math.max(-1, Math.min(1, channels[ch][i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      offset += 2;
+    }
+  }
+  return buffer;
+}
+
+/* ============================================================
+   Утилиты скачивания / загрузки
+   ============================================================ */
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 100);
+}
+
+const fileInput = document.getElementById('fileInput');
+let fileMode = null;
+function pickFile(mode) {
+  fileMode = mode;
+  fileInput.value = '';
+  fileInput.accept = mode === 'midi' ? '.mid,.midi' : '.ust,.json';
+  fileInput.click();
+}
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  if (fileMode === 'midi') {
+    const buf = await file.arrayBuffer();
+    try {
+      const parsed = parseMidi(buf);
+      notes = parsed.map(n => ({ id: nextId++, ...n }));
+      selectedId = null;
+      renderAll();
+    } catch (err) { alert('Ошибка MIDI: ' + err.message); }
+  } else if (fileMode === 'ust') {
+    const text = await file.text();
+    importUst(text);
+  }
+});
+
+/* ============================================================
+   Кнопки
+   ============================================================ */
+document.getElementById('saveMidiBtn').addEventListener('click', exportMidi);
+document.getElementById('loadMidiBtn').addEventListener('click', () => pickFile('midi'));
+document.getElementById('saveUstBtn').addEventListener('click', exportUst);
+document.getElementById('loadUstBtn').addEventListener('click', () => pickFile('ust'));
+document.getElementById('saveWavBtn').addEventListener('click', exportWav);
+
+/* ============================================================
+   Инициализация
+   ============================================================ */
+renderAll();
+</script>
+</body>
+</html>
